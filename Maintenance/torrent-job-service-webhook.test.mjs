@@ -72,6 +72,40 @@ test("failure webhook content is bounded and strips control characters", async (
   assert.match(content, /Season 1/);
 });
 
+test("queueCompletionWebhook is defined and delivers queued notifications in order", async () => {
+  const received = [];
+  const server = createServer((request, response) => {
+    let raw = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk) => { raw += chunk; });
+    request.on("end", () => {
+      received.push(JSON.parse(raw));
+      response.writeHead(204);
+      response.end();
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  process.env.MEDIA_MANAGER_TEST = "1";
+  process.env.MEDIA_MANAGER_FAILURE_WEBHOOK_URL = `http://127.0.0.1:${address.port}/hook`;
+
+  try {
+    const service = await import(`./torrent-job-service.mjs?queue-completion-webhook-test=${randomUUID()}`);
+    assert.equal(typeof service.queueCompletionWebhook, "function");
+    const [first, second] = await Promise.all([
+      service.queueCompletionWebhook({ title: "First Show", category: "Season 1", links: 3, runId: "run-1" }),
+      service.queueCompletionWebhook({ title: "Second Show", category: "Season 2", links: 5, runId: "run-2" }),
+    ]);
+    assert.deepEqual(first, { enabled: true, sent: true, status: 204 });
+    assert.deepEqual(second, { enabled: true, sent: true, status: 204 });
+    assert.equal(received.length, 2);
+    assert.match(received[0].content, /First Show · Season 1/);
+    assert.match(received[1].content, /Second Show · Season 2/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("completion webhook sends a new-show publication notification", async () => {
   const received = [];
   const server = createServer((request, response) => {

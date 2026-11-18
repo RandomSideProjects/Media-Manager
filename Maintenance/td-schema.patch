@@ -1,10 +1,11 @@
 --- a/src/schema.ts
 +++ b/src/schema.ts
-@@ -402,6 +402,7 @@
+@@ -402,6 +402,8 @@
    localPath: Type.String(),
    remotePath: Type.String(),
    sizeBytes: Type.Integer({ minimum: 0 }),
 +  audioStreamCount: Type.Optional(Type.Integer({ minimum: 0 })),
++  durationSeconds: Type.Optional(Type.Number({ minimum: 0 })),
  }, { additionalProperties: false });
  
- const TorrentLinkResult = Type.Object({
+ const TorrentSummaryResult = Type.Object({

@@ -49,11 +49,14 @@ apply_patch_once() {
 # would leave undeclared identifiers behind.
 if grep -Fq "after-cmd.ts" "${source_dir}/cmd-torrent.ts" 2>/dev/null; then
   apply_patch_once "cmd-torrent.ts" "td-disk-size.patch" "let uploadSize = file.sizeBytes"
-  apply_patch_once "cmd-torrent.ts" "td-audio-count.patch" "countAudioStreams"
+  apply_patch_once "cmd-torrent.ts" "td-audio-count.patch" "probeMediaStats"
 else
   printf 'td checkout predates the after-cmd refactor; skipping cmd-torrent patches (update td): %s\n' "$td_root" >&2
 fi
 apply_patch_once "schema.ts" "td-schema.patch" "audioStreamCount: Type.Optional"
 apply_patch_once "upload.ts" "td-upload.patch" "const PIPELINE_CONCURRENCY = 1"
+if [[ -f "${source_dir}/after-cmd.ts" ]]; then
+  apply_patch_once "after-cmd.ts" "td-hook-env.patch" "TD_LOCAL_PATH"
+fi
 
 printf 'Toodrive compatibility patches are current: %s\n' "$td_root"

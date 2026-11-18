@@ -1,0 +1,20 @@
+--- a/src/after-cmd.ts
++++ b/src/after-cmd.ts
+@@ -22,9 +22,17 @@ async function _run(
+     .replaceAll("{remote}", remotePath)
+     .replaceAll("{local}", localPath ?? "");
+ 
++  // Media Manager compatibility: expose hook paths as environment variables
++  // so hook commands never need to interpolate torrent-derived paths into
++  // `sh -c`. Raw interpolation breaks on shell metacharacters (observed exit
++  // code 2 from an unmatched backtick in a release filename).
+   const proc = new Deno.Command("sh", {
+     args: ["-c", expanded],
+     stdout: "inherit",
+     stderr: "inherit",
++    env: {
++      TD_LOCAL_PATH: localPath ?? "",
++      TD_REMOTE_PATH: remotePath,
++    },
+   });
+   const { code } = await proc.output();

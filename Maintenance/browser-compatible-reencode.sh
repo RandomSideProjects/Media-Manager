@@ -33,6 +33,13 @@ pixel_format=$(printf '%s\n' "$probe" | awk -F= '$1 == "pix_fmt" { print tolower
 audio_codecs=$(ffprobe -v error -select_streams a \
   -show_entries stream=codec_name -of csv=p=0 "$candidate" | tr '[:upper:]' '[:lower:]' | tr '\n' ' ')
 
+# td runs this hook after every downloaded file, including non-video sidecars
+# such as .srt subtitles. With no video stream there is nothing to make
+# browser-compatible; exit success so the sidecar never fails the job.
+if [[ -z "$video_codec" ]]; then
+  exit 0
+fi
+
 # MP4's mov_text encoder cannot convert bitmap subtitle codecs such as PGS.
 # Keep only text subtitle streams; dropping unsupported bitmap subtitles is
 # preferable to losing an otherwise valid dual-audio video.

@@ -102,7 +102,7 @@ const ANILIST_CACHE_TTL_MS = Math.max(60_000, Number(process.env.ANILIST_CACHE_T
 const ANILIST_ERROR_CACHE_TTL_MS = Math.max(15_000, Number(process.env.ANILIST_ERROR_CACHE_TTL_MS) || 2 * 60_000);
 const ANILIST_REQUEST_TIMEOUT_MS = Math.max(2_000, Number(process.env.ANILIST_REQUEST_TIMEOUT_MS) || 12_000);
 const ANILIST_REQUEST_INTERVAL_MS = Math.max(0, Number(process.env.ANILIST_REQUEST_INTERVAL_MS) || CATALOG_ANILIST_INTERVAL_MS);
-const ANILIST_CACHE_VERSION = 1;
+const ANILIST_CACHE_VERSION = 2;
 // Kitsu is the first metadata fallback when AniList is unavailable. Public
 // reads do not require credentials; keep the fallback separately cached and
 // deliberately slower than the normal release-source requests.
@@ -186,6 +186,26 @@ const TORRENT_STALL_TIMEOUT_MS = Math.max(
   Number(process.env.MEDIA_MANAGER_TORRENT_STALL_TIMEOUT_MS) || 5 * 60_000,
 );
 const TORRENT_STALL_CHECK_INTERVAL_MS = Math.min(30_000, Math.max(5_000, Math.floor(TORRENT_STALL_TIMEOUT_MS / 6)));
+// A torrent that moves but never meaningfully progresses (a nearly dead swarm)
+// would otherwise occupy the run's single transfer slot for days. After a
+// generous window, stop releases whose per-file average stays under this
+// floor while a substantial remainder is still outstanding.
+const TORRENT_CRAWL_WINDOW_MS = Math.max(
+  60_000,
+  Number(process.env.MEDIA_MANAGER_TORRENT_CRAWL_WINDOW_MS) || 45 * 60_000,
+);
+const TORRENT_CRAWL_MIN_BPS = Math.max(
+  1_000,
+  Number(process.env.MEDIA_MANAGER_TORRENT_CRAWL_MIN_BPS) || 100_000,
+);
+const TORRENT_CRAWL_MIN_REMAINING_BYTES = 250 * 1024 * 1024;
+
+function downloadCrawlExceeded({ elapsedMs = 0, transferredBytes = 0, totalBytes = 0 } = {}) {
+  if (!(elapsedMs >= TORRENT_CRAWL_WINDOW_MS)) return false;
+  if (!((totalBytes - transferredBytes) > TORRENT_CRAWL_MIN_REMAINING_BYTES)) return false;
+  const averageBps = transferredBytes / Math.max(1, elapsedMs / 1000);
+  return averageBps < TORRENT_CRAWL_MIN_BPS;
+}
 const DEFAULT_MAINTENANCE_CONCURRENCY = 1;
 const MAX_MAINTENANCE_CONCURRENCY = 1;
 // Keep the default conservative while allowing the UI to raise the number of
@@ -225,6 +245,7 @@ let catalogWriteQueue = Promise.resolve();
 let catalogScanPromise = null;
 let catalogRunId = null;
 let failureWebhookQueue = Promise.resolve();
+let completionWebhookQueue = Promise.resolve();
 
 function pruneStaleStartingJobs() {
   const cutoff = Date.now() - STALE_STARTING_JOB_TIMEOUT_MS;
@@ -577,6 +598,13 @@ function queueFailureWebhook(payload = {}) {
   if (!FAILURE_WEBHOOK_ENABLED) return Promise.resolve({ enabled: false, skipped: "not_configured" });
   const next = failureWebhookQueue.then(() => sendFailureWebhook(payload));
   failureWebhookQueue = next.catch(() => {});
+  return next;
+}
+
+function queueCompletionWebhook(payload = {}) {
+  if (!FAILURE_WEBHOOK_ENABLED) return Promise.resolve({ enabled: false, skipped: "not_configured" });
+  const next = completionWebhookQueue.then(() => sendCompletionWebhook(payload));
+  completionWebhookQueue = next.catch(() => {});
   return next;
 }
 
@@ -2183,6 +2211,7 @@ function summarizeAniListCandidate(item, score) {
     titleEnglish: String(item?.title?.english || "").trim(),
     type: String(item?.format || ""),
     episodes: Number(item?.episodes) > 0 ? Number(item.episodes) : null,
+    seasonYear: Number(item?.seasonYear) > 0 ? Number(item.seasonYear) : null,
     airedEpisodes: Number(progress.airedEpisodes) > 0 ? Number(progress.airedEpisodes) : null,
     knownEpisodeNumbers: progress.knownEpisodeNumbers,
     episodeCountSource: progress.episodeCountSource,
@@ -2262,6 +2291,7 @@ async function findAniListAnime(source, categoryName) {
             format
             status
             episodes
+            seasonYear
             nextAiringEpisode { airingAt episode }
             airingSchedule(notYetAired: false, perPage: 50) { nodes { airingAt episode } }
             siteUrl
@@ -2661,7 +2691,54 @@ function releaseSearchQueries(source, categoryName, missingEpisodes = []) {
   return queries.filter((query, index, all) => query && all.indexOf(query) === index);
 }
 
+const RELEASE_YEAR_PATTERN = /\((19\d{2}|20\d{2})\)/;
+
+function releaseYear(title) {
+  const match = String(title || "").match(RELEASE_YEAR_PATTERN);
+  return match ? Number(match[1]) : null;
+}
+
+function releaseYearConflicts(item, source) {
+  const showYear = Number(source?.year);
+  if (!Number.isInteger(showYear) || showYear <= 0) return false;
+  const year = releaseYear(item?.title);
+  if (!year) return false;
+  return Math.abs(year - showYear) > 1;
+}
+
+const LEAD_TITLE_GROUP_PATTERN = /^\s*(?:\[[^\][\]]*\]|\([^()]*\))+/;
+const LEAD_TITLE_SPLIT_PATTERN = /\s*(?:\||[-–—~])\s*/;
+
+function releaseLeadTitleSegment(title) {
+  const stripped = String(title || "").replace(LEAD_TITLE_GROUP_PATTERN, "").trim();
+  const segment = stripped.split(LEAD_TITLE_SPLIT_PATTERN, 1)[0] || "";
+  return segment.replace(/\s*[[(].*$/, "").trim();
+}
+
+function releaseLeadTitleIdentifiesShow(itemTitle, source) {
+  const knownTokens = new Set();
+  for (const known of [source?.title, source?.malTitle, source?.anilistTitle]) {
+    if (!String(known || "").trim()) continue;
+    for (const token of searchTokens(known)) {
+      if (token.length >= 3) knownTokens.add(token);
+    }
+  }
+  if (!knownTokens.size) return true;
+  const segment = releaseLeadTitleSegment(itemTitle);
+  if (!segment) return true;
+  const segmentTokens = searchTokens(segment);
+  let comparable = false;
+  for (const token of segmentTokens) {
+    if (token.length < 3) continue;
+    comparable = true;
+    if (knownTokens.has(token)) return true;
+  }
+  return !comparable;
+}
+
 function rankReleaseCandidate(item, source, categoryName, missingEpisodes) {
+  if (!releaseLeadTitleIdentifiesShow(item?.title, source)) return null;
+  if (releaseYearConflicts(item, source)) return null;
   if (!releaseMatchesMissing(item, categoryName, missingEpisodes)) return null;
   const coverage = releaseCoverage(item, categoryName);
   const baseScore = automaticReleaseScore(item, source, categoryName);
@@ -3732,6 +3809,77 @@ async function checkTdSession() {
   return verified.ok ? { ...verified, relogged: true } : verified;
 }
 
+const TD_LINK_ATTEMPTS = Math.max(1, Number(process.env.MEDIA_MANAGER_TD_LINK_ATTEMPTS) || 5);
+const TD_LINK_TIMEOUT_MS = Math.max(5_000, Number(process.env.MEDIA_MANAGER_TD_LINK_TIMEOUT_MS) || 20_000);
+
+function parseTdLinkOutput(output) {
+  const line = String(output || "").split(/\r?\n/).map((entry) => entry.trim()).find((entry) => /^https?:\/\/\S+$/.test(entry));
+  return line || "";
+}
+
+function runTdLink(remotePath) {
+  return new Promise((resolveLink) => {
+    let settled = false;
+    let output = "";
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolveLink(result);
+    };
+    const child = spawn(TD_BIN, ["--base-url", TOODRIVE_BASE_URL, "ls", "--link", String(remotePath || "")], {
+      env: { ...process.env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const timeout = setTimeout(() => {
+      child.kill("SIGTERM");
+      finish({ url: "", expired: false, message: "td ls --link timed out" });
+    }, TD_LINK_TIMEOUT_MS);
+    const consume = (chunk) => { output += String(chunk); };
+    child.stdout.on("data", consume);
+    child.stderr.on("data", consume);
+    child.on("error", (error) => {
+      finish({ url: "", expired: false, message: error instanceof Error ? error.message : String(error) });
+    });
+    child.on("close", () => {
+      finish({
+        url: parseTdLinkOutput(output),
+        expired: /session expired|not logged in/i.test(output),
+        message: output.trim().slice(0, 200),
+      });
+    });
+  });
+}
+
+// Current td torrent builds upload files without emitting public-link events,
+// so the service resolves stream URLs itself after a successful transfer.
+async function resolveArtifactLinks(artifacts, {
+  listLink = runTdLink,
+  relogin = () => reloginToodrive(),
+  sleepMs = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
+  attempts = TD_LINK_ATTEMPTS,
+} = {}) {
+  const list = Array.isArray(artifacts) ? artifacts : [];
+  const missing = list.filter((artifact) => artifact && !artifact.url && artifact.remotePath);
+  if (!missing.length) return list;
+  let relogged = false;
+  for (const artifact of missing) {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const { url, expired } = await listLink(artifact.remotePath);
+      if (url) {
+        artifact.url = url;
+        break;
+      }
+      if (expired && !relogged) {
+        relogged = true;
+        await relogin().catch(() => {});
+      }
+      if (attempt + 1 < attempts) await sleepMs(2000 * 2 ** attempt);
+    }
+  }
+  return list;
+}
+
 function maintenanceToodriveAuditEnabled(payload = {}) {
   if (payload?.toodriveAudit === false) return false;
   if (process.env.MAINTENANCE_TOODRIVE_AUDIT === "0") return false;
@@ -4463,7 +4611,7 @@ async function processMaintenanceItem(run, item, payload = {}) {
     return;
   }
 
-  const source = { title: item.title, malTitle: item.malTitle || "", anilistTitle: item.anilistTitle || "" };
+  const source = { title: item.title, malTitle: item.malTitle || "", anilistTitle: item.anilistTitle || "", year: Number(item.anilist?.seasonYear) || null };
   try {
     await markCatalogActive(item);
     if (!Array.isArray(item.releases) || !item.releases.length) {
@@ -4913,31 +5061,87 @@ function artifactInfo(artifact) {
   return { ...artifact, season: parsed.season, episode: parsed.episode };
 }
 
-function selectArtifacts(artifacts, maintenance, existingEntries = []) {
-  const usable = artifacts.filter((artifact) => artifact && artifact.url);
+const EXTRA_SEGMENT_PATTERN = /[\\/](extras?|pvs?|previews?|menus?|creditless|featurettes?)[\\/]/i;
+const EXTRA_BASENAME_PATTERN = /\bNC(OP|ED|BD)\b/i;
+
+function isExtraArtifact(artifact) {
+  const path = String(artifact?.remotePath || artifact?.localPath || "");
+  if (!path) return false;
+  if (EXTRA_SEGMENT_PATTERN.test(path)) return true;
+  const basename = path.split(/[\\/]/).pop();
+  return EXTRA_BASENAME_PATTERN.test(basename);
+}
+
+const ROMAN_SEASON_NUMERALS = { II: 2, III: 3, IV: 4, V: 5, VI: 6 };
+const BASENAME_SEASON_ROMAN_PATTERN = /\b(II|III|IV|V|VI)\s*[-–—]\s*0*\d{1,3}\b/;
+
+function basenameSeasonMarker(path) {
+  // Only a roman numeral in the title proper (Strike the Blood II - 01)
+  // proves different-season content. Bare Sxx/Season numbering tokens stay
+  // under the folder-wins rule: the destination season folder is authoritative
+  // for those (see the S01-numbering-in-later-season-folder test).
+  const basename = String(path || "").split(/[\\/]/).pop() || "";
+  if (!basename) return null;
+  const roman = basename.match(BASENAME_SEASON_ROMAN_PATTERN);
+  if (roman) return ROMAN_SEASON_NUMERALS[String(roman[1]).toUpperCase()] || null;
+  return null;
+}
+
+function absoluteEpisodeOffset(artifacts, targetEpisodes) {
+  const targets = [...new Set((Array.isArray(targetEpisodes) ? targetEpisodes : [])
+    .map((episode) => Number(episode))
+    .filter((episode) => Number.isInteger(episode) && episode > 0))].sort((a, b) => a - b);
+  if (!targets.length) return 0;
+  const parsed = (Array.isArray(artifacts) ? artifacts : [])
+    .map((artifact) => episodeInfo(artifact?.remotePath || artifact?.localPath || "").episode)
+    .filter((episode) => Number.isInteger(episode) && episode > 0);
+  if (!parsed.length) return 0;
+  const minArtifact = Math.min(...parsed);
+  if (minArtifact <= Math.max(...targets)) return 0;
+  return minArtifact - Math.min(...targets);
+}
+
+function filterEpisodeArtifacts(artifacts, maintenance = {}) {
+  const list = (Array.isArray(artifacts) ? artifacts : []).filter((artifact) => artifact && !isExtraArtifact(artifact));
   const requestedSeason = Number(maintenance.seasonNumber) || episodeInfo(maintenance.categoryName).season;
+  const markerFiltered = requestedSeason
+    ? list.filter((artifact) => {
+      const marker = basenameSeasonMarker(artifact?.remotePath || artifact?.localPath || "");
+      return !marker || marker === requestedSeason;
+    })
+    : list;
   const artifactSeason = (artifact) => {
     const path = String(artifact?.remotePath || artifact?.localPath || "");
     const destinationSeason = path.match(/(?:^|[\\/])Season\s*0*(\d{1,2})(?=[\\/]|$)/i);
     return destinationSeason ? Number(destinationSeason[1]) : episodeInfo(path).season;
   };
-  const parsedSeasons = usable.map((artifact) => artifactSeason(artifact)).filter(Boolean);
+  const parsedSeasons = markerFiltered.map((artifact) => artifactSeason(artifact)).filter(Boolean);
   const seasonFiltered = requestedSeason && parsedSeasons.length
-    ? usable.filter((artifact) => !artifactSeason(artifact) || artifactSeason(artifact) === requestedSeason)
-    : usable;
+    ? markerFiltered.filter((artifact) => !artifactSeason(artifact) || artifactSeason(artifact) === requestedSeason)
+    : markerFiltered;
   const targetEpisodes = [...new Set((Array.isArray(maintenance.targetEpisodes) ? maintenance.targetEpisodes : [])
     .map((episode) => Number(episode))
     .filter((episode) => Number.isInteger(episode) && episode > 0))].sort((a, b) => a - b);
   const targetSet = new Set(targetEpisodes);
-  const targetFiltered = targetEpisodes.length
+  const offset = absoluteEpisodeOffset(seasonFiltered, targetEpisodes);
+  return targetEpisodes.length
     ? seasonFiltered.filter((artifact) => {
       const episode = episodeInfo(artifact.remotePath || artifact.localPath || "").episode;
-      return !episode || targetSet.has(episode);
+      return !episode || targetSet.has(episode - offset);
     })
     : seasonFiltered;
+}
+
+function selectArtifacts(artifacts, maintenance, existingEntries = []) {
+  const usable = artifacts.filter((artifact) => artifact && artifact.url);
+  const targetFiltered = filterEpisodeArtifacts(usable, maintenance);
+  const targetEpisodes = [...new Set((Array.isArray(maintenance.targetEpisodes) ? maintenance.targetEpisodes : [])
+    .map((episode) => Number(episode))
+    .filter((episode) => Number.isInteger(episode) && episode > 0))].sort((a, b) => a - b);
   let targetIndex = 0;
   let nextEpisode = Math.max(0, ...existingEntries.map((entry) => episodeInfo(entry?.title).episode || 0)) + 1;
   const assignedEpisodes = new Set();
+  const offset = absoluteEpisodeOffset(targetFiltered, targetEpisodes);
   const nextTargetEpisode = () => {
     while (targetIndex < targetEpisodes.length && assignedEpisodes.has(targetEpisodes[targetIndex])) targetIndex += 1;
     return targetIndex < targetEpisodes.length ? targetEpisodes[targetIndex++] : null;
@@ -4951,6 +5155,7 @@ function selectArtifacts(artifacts, maintenance, existingEntries = []) {
     .map((artifact) => {
       const parsed = artifactInfo(artifact);
       if (parsed.episode) {
+        parsed.episode = parsed.episode - offset;
         assignedEpisodes.add(parsed.episode);
       } else {
         const targetEpisode = nextTargetEpisode();
@@ -5117,9 +5322,23 @@ async function finishJob(job, code, error, { cancelled = false } = {}) {
     if (job.audioProbePromises?.size) {
       await Promise.allSettled([...job.audioProbePromises.values()]);
     }
+    await resolveArtifactLinks(job.artifacts);
+    for (const artifact of job.artifacts || []) {
+      if (artifact?.url && !job.links.includes(artifact.url)) job.links.push(artifact.url);
+    }
+    for (const artifact of (job.artifacts || []).filter((entry) => entry?.remotePath && !entry.url)) {
+      recordEvent(job, {
+        event: "warning",
+        code: "link_unresolved",
+        message: `Uploaded ${artifact.remotePath} but its public link was not available`,
+        remotePath: artifact.remotePath,
+      }, "service");
+    }
     if (job.maintenance.dualAudio === true) {
-      const probedArtifacts = job.artifacts.filter((artifact) => artifact?.remotePath || artifact?.localPath || artifact?.url);
-      if (!probedArtifacts.length || probedArtifacts.some((artifact) => !Number.isInteger(Number(artifact.audioStreamCount)) || Number(artifact.audioStreamCount) < 2)) {
+      const pathArtifacts = job.artifacts.filter((artifact) => artifact?.remotePath || artifact?.localPath || artifact?.url);
+      const probedArtifacts = filterEpisodeArtifacts(pathArtifacts, job.maintenance);
+      const underProbed = probedArtifacts.filter((artifact) => !Number.isInteger(Number(artifact.audioStreamCount)) || Number(artifact.audioStreamCount) < 2);
+      if (underProbed.length) {
         finalCode = 1;
         error = new Error("dual-audio release failed post-conversion audio validation (every artifact must contain at least two audio streams)");
       }
@@ -5129,6 +5348,13 @@ async function finishJob(job, code, error, { cancelled = false } = {}) {
     } catch (maintenanceError) {
       finalCode = 1;
       error = maintenanceError;
+    }
+    if (finalCode === 0) {
+      const uploadError = uploadFailuresError(job);
+      if (uploadError) {
+        finalCode = 1;
+        error = uploadError;
+      }
     }
   }
   if (job.cancelled === true || job.stopRequested === true) {
@@ -5171,10 +5397,41 @@ async function finishJob(job, code, error, { cancelled = false } = {}) {
   job.resolveDone?.(job);
 }
 
+function trackJobFileOutcome(job, normalizedEvent) {
+  if (!job || typeof job !== "object") return;
+  const remotePath = String(normalizedEvent?.remotePath || "");
+  if (!remotePath) return;
+  if (normalizedEvent?.event === "file_result" && String(normalizedEvent.outcome || "").toLowerCase() === "uploaded") {
+    if (Array.isArray(job.failedFiles) && job.failedFiles.length) {
+      job.failedFiles = job.failedFiles.filter((entry) => entry?.remotePath !== remotePath);
+    }
+    return;
+  }
+  if (normalizedEvent?.event !== "error") return;
+  const code = String(normalizedEvent.code || normalizedEvent.errorCode || "").toLowerCase();
+  if (code !== "upload_failed") return;
+  if (!Array.isArray(job.failedFiles)) job.failedFiles = [];
+  if (job.failedFiles.some((entry) => entry?.remotePath === remotePath)) return;
+  job.failedFiles.push({
+    remotePath,
+    code: normalizedEvent.code || normalizedEvent.errorCode || "upload_failed",
+    message: String(normalizedEvent.message || ""),
+    at: new Date().toISOString(),
+  });
+}
+
+function uploadFailuresError(job) {
+  const failed = Array.isArray(job?.failedFiles) ? job.failedFiles.filter((entry) => entry?.remotePath) : [];
+  if (!failed.length) return null;
+  const names = failed.map((entry) => String(entry.remotePath).split("/").pop()).filter(Boolean);
+  return new Error(`${failed.length} file${failed.length === 1 ? "" : "s"} failed to upload: ${names.join(", ")}`);
+}
+
 function recordEvent(job, event, stream) {
   const normalizedEvent = event?.url
     ? { ...event, url: normalizeToodriveUrl(event.url) }
     : event;
+  trackJobFileOutcome(job, normalizedEvent);
   if (normalizedEvent.event === "log") {
     const message = String(normalizedEvent.message || "");
     if (/\b(?:converting|normalizing audio|browser compatibility|ffmpeg|encoder|frame=)\b/i.test(message)) job.lastTransferPhase = "processing";
@@ -5189,7 +5446,16 @@ function recordEvent(job, event, stream) {
       job.lastTransferPhase = "disk_download";
       job.lastTransferTotal = totalBytes;
       job.currentRemotePath = normalizedEvent.remotePath || job.currentRemotePath || "";
-      if (!job.lastTransferAt || transferredBytes > job.lastTransferBytes) {
+      // td reports transferredBytes per file, restarting near zero for each new
+      // file. Reset the stall baseline on file changes so the new file is not
+      // measured against the previous file's byte total (a false stall).
+      const transferFile = `${job.currentRemotePath}::${totalBytes}`;
+      if (job.lastTransferFile !== transferFile) {
+        job.lastTransferFile = transferFile;
+        job.lastTransferFileAt = Date.now();
+        job.lastTransferBytes = transferredBytes;
+        job.lastTransferAt = Date.now();
+      } else if (!job.lastTransferAt || transferredBytes > job.lastTransferBytes) {
         job.lastTransferAt = Date.now();
         job.lastTransferBytes = transferredBytes;
       }
@@ -5336,10 +5602,11 @@ function shellQuote(value) {
 }
 
 function browserCompatibilityCommand() {
-  // td 0.1.0 expands {local}/{remote} in hook commands; it does not expose
-  // the local path as TD_LOCAL_PATH. Pass the expanded path explicitly so the
-  // compatibility script can inspect the downloaded file before upload.
-  return `bash ${shellQuote(BROWSER_COMPATIBILITY_SCRIPT)} "{local}"`;
+  // The td-hook-env compatibility patch exposes hook paths as TD_LOCAL_PATH /
+  // TD_REMOTE_PATH. Never interpolate {local} into the shell command:
+  // torrent-derived paths can contain backticks/quotes that break `sh -c`
+  // parsing (observed exit code 2 on an unmatched backtick).
+  return `bash ${shellQuote(BROWSER_COMPATIBILITY_SCRIPT)}`;
 }
 
 function tdAttemptArgs(job, { downloadAll, repairAttempts }) {
@@ -5467,6 +5734,8 @@ function startTorrentStallWatch(job) {
   job.lastTransferAt = 0;
   job.lastTransferBytes = 0;
   job.lastTransferTotal = 0;
+  job.lastTransferFile = "";
+  job.lastTransferFileAt = 0;
   job.lastTransferPhase = "";
   job.stallRequested = false;
   job.stallError = null;
@@ -5476,13 +5745,21 @@ function startTorrentStallWatch(job) {
       return;
     }
     if (job.lastTransferPhase !== "disk_download" || !job.lastTransferAt) return;
-    if (Date.now() - job.lastTransferAt < TORRENT_STALL_TIMEOUT_MS) return;
     if (job.stallRequested) return;
+    const stalledMs = Date.now() - job.lastTransferAt;
+    const crawling = downloadCrawlExceeded({
+      elapsedMs: Date.now() - (job.lastTransferFileAt || Date.now()),
+      transferredBytes: job.lastTransferBytes,
+      totalBytes: job.lastTransferTotal,
+    });
+    if (stalledMs < TORRENT_STALL_TIMEOUT_MS && !crawling) return;
     job.stallRequested = true;
-    job.stallError = new Error(`Torrent stalled for ${Math.round(TORRENT_STALL_TIMEOUT_MS / 60_000)} minutes with no byte movement`);
+    job.stallError = crawling
+      ? new Error(`Torrent averaged under ${Math.round(TORRENT_CRAWL_MIN_BPS / 1000)} KB/s for ${Math.round(TORRENT_CRAWL_WINDOW_MS / 60_000)} minutes with more than ${Math.round(TORRENT_CRAWL_MIN_REMAINING_BYTES / 1024 / 1024)} MB remaining`)
+      : new Error(`Torrent stalled for ${Math.round(TORRENT_STALL_TIMEOUT_MS / 60_000)} minutes with no byte movement`);
     recordEvent(job, {
       event: "warning",
-      code: "torrent_stalled",
+      code: crawling ? "torrent_crawling" : "torrent_stalled",
       message: `${job.stallError.message}; stopping this release so maintenance can retry or choose another candidate`,
       phase: "disk_download",
       remotePath: job.currentRemotePath || undefined,
@@ -6182,6 +6459,7 @@ function publicJob(job) {
     pid: job.pid,
     links: job.links,
     artifacts: job.artifacts,
+    failedFiles: Array.isArray(job.failedFiles) ? job.failedFiles : [],
     manifest: job.manifest,
     cleanup: job.cleanup || null,
     queuePosition: queuePosition(job),
@@ -6501,6 +6779,10 @@ export {
   releaseHasDualAudio,
   betterReleaseCandidate,
   selectArtifacts,
+  filterEpisodeArtifacts,
+  basenameSeasonMarker,
+  absoluteEpisodeOffset,
+  isExtraArtifact,
   applyMaintenance,
   probeMediaDurationSeconds,
   probeMediaAudioStreamCount,
@@ -6518,10 +6800,19 @@ export {
   tdAttemptArgs,
   checkTdSession,
   loginToodrive,
+  recordEvent,
+  trackJobFileOutcome,
+  uploadFailuresError,
+  releaseYear,
+  releaseLeadTitleIdentifiesShow,
+  downloadCrawlExceeded,
+  parseTdLinkOutput,
+  resolveArtifactLinks,
   failureWebhookContent,
   sendFailureWebhook,
   completionWebhookContent,
   sendCompletionWebhook,
+  queueCompletionWebhook,
 };
 
 if (process.env.MEDIA_MANAGER_TEST !== "1") {

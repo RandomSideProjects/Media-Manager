@@ -196,6 +196,94 @@ test("adds a compact title query for censored release titles", () => {
   assert.ok(queries.includes("Watari-kun About S01E15"));
 });
 
+test("extracts parenthesized release years without matching resolutions", () => {
+  assert.equal(service.releaseYear("Yamishibai - Japanese Ghost Stories (2013) - Theatre of Darkness"), 2013);
+  assert.equal(service.releaseYear("[Erai-raws] Butareba -The Story of a Man Turned into a Pig- Season 1 batch"), null);
+  assert.equal(service.releaseYear("Show S01E01 [BDRip 1920x1080p x265]"), null);
+  assert.equal(service.releaseYear(""), null);
+});
+
+test("rejects releases whose year conflicts with the show year", () => {
+  const ghost = { title: "Ghost Stories", year: 2000 };
+  const wrongShow = service.rankReleaseCandidate({
+    provider: "nyaa",
+    title: "Yamishibai - Japanese Ghost Stories (2013) - Theatre of Darkness S01E02 1080p",
+    seeders: 9,
+    magnet: "magnet:?xt=urn:btih:wrongshow",
+  }, ghost, "Season 1", [2]);
+  assert.equal(wrongShow, null);
+  const sameShow = service.rankReleaseCandidate({
+    provider: "nyaa",
+    title: "Ghost Stories (2000) S01E02 1080p",
+    seeders: 9,
+    magnet: "magnet:?xt=urn:btih:rightshow",
+  }, ghost, "Season 1", [2]);
+  assert.ok(sameShow);
+  const adjacentYear = service.rankReleaseCandidate({
+    provider: "nyaa",
+    title: "Ghost Stories (2001) S01E02 1080p",
+    seeders: 9,
+    magnet: "magnet:?xt=urn:btih:adjacent",
+  }, ghost, "Season 1", [2]);
+  assert.ok(adjacentYear);
+  const noYear = service.rankReleaseCandidate({
+    provider: "nyaa",
+    title: "Ghost Stories S01E02 1080p",
+    seeders: 9,
+    magnet: "magnet:?xt=urn:btih:noyear",
+  }, ghost, "Season 1", [2]);
+  assert.ok(noYear);
+  const unknownShowYear = service.rankReleaseCandidate({
+    provider: "nyaa",
+    title: "Ghost Stories (2013) S01E02 1080p",
+    seeders: 9,
+    magnet: "magnet:?xt=urn:btih:unknownyear",
+  }, { title: "Ghost Stories" }, "Season 1", [2]);
+  assert.ok(unknownShowYear);
+});
+
+test("rejects releases whose lead title names a different show", () => {
+  const ghost = { title: "Ghost Stories", malTitle: "Ghost Stories", anilistTitle: "Gakkou no Kaidan" };
+  assert.equal(service.releaseLeadTitleIdentifiesShow(
+    "[HorribleSubs] Yami Shibai - Japanese Ghost Stories - Season 01 & 02 - [1080p]", ghost,
+  ), false);
+  assert.equal(service.releaseLeadTitleIdentifiesShow(
+    "Boku ga Shinu dake no Hyakumonogatari | 100 Ghost Stories That Will Lead to My Own Death v01-03 (2024-2025) (Digital) (1r0n)", ghost,
+  ), false);
+  assert.equal(service.releaseLeadTitleIdentifiesShow("[EMBER] Dandadan - 17", { title: "DanDaDan" }), true);
+  assert.equal(service.releaseLeadTitleIdentifiesShow(
+    "Ace.of.Diamond.S01.1080p.BluRay.Remux.AVC.FLAC2.0-RUDY", { title: "Ace of the Diamond" },
+  ), true);
+  assert.equal(service.releaseLeadTitleIdentifiesShow("[Group] Gakkou no Kaidan - 01 [1080p]", ghost), true);
+  assert.equal(service.releaseLeadTitleIdentifiesShow("", ghost), true);
+  assert.equal(service.releaseLeadTitleIdentifiesShow("[HorribleSubs] Yami Shibai - 02 [1080p]", {}), true);
+});
+
+test("rankReleaseCandidate refuses wrong-show matches without a year hint", () => {
+  const ghost = { title: "Ghost Stories", malTitle: "Ghost Stories", anilistTitle: "Gakkou no Kaidan", year: 2000 };
+  const wrongShow = service.rankReleaseCandidate({
+    provider: "nyaa",
+    title: "[HorribleSubs] Yami Shibai - Japanese Ghost Stories - Season 01 & 02 - [1080p]",
+    seeders: 40,
+    torrentUrl: "https://nyaa.land/download/776270.torrent",
+  }, ghost, "Season 1", [2]);
+  assert.equal(wrongShow, null);
+  const manga = service.rankReleaseCandidate({
+    provider: "nyaa",
+    title: "Boku ga Shinu dake no Hyakumonogatari | 100 Ghost Stories That Will Lead to My Own Death v01-03 (2024-2025) (Digital) (1r0n)",
+    seeders: 12,
+    torrentUrl: "https://nyaa.land/download/2054992.torrent",
+  }, ghost, "Season 1", [3]);
+  assert.equal(manga, null);
+  const rightShow = service.rankReleaseCandidate({
+    provider: "nyaa",
+    title: "[Group] Ghost Stories - 02 [1080p]",
+    seeders: 9,
+    magnet: "magnet:?xt=urn:btih:rightshow",
+  }, ghost, "Season 1", [2]);
+  assert.ok(rightShow);
+});
+
 test("recognizes a standalone episode torrent and rejects a batch for per-episode mode", () => {
   const source = { title: "Example Show" };
   const single = service.rankIndividualReleaseCandidate({
@@ -291,6 +379,118 @@ test("assigns episode-less artifacts without duplicating an already parsed episo
   assert.deepEqual(artifacts.map((artifact) => artifact.episode), [5, 6]);
 });
 
+test("detects batch extras without flagging real episodes", () => {
+  assert.equal(service.isExtraArtifact({ remotePath: "Hunter x Hunter (2011)/Season 1/Extras/[sam] Hunter x Hunter (2011) - NCED 01v2 [BD 1080p FLAC] [ED142E86].mkv" }), true);
+  assert.equal(service.isExtraArtifact({ remotePath: "Hunter x Hunter (2011)/Season 1/Extras/[sam] Hunter x Hunter (2011) - NCOP 01v2 [BD 1080p FLAC] [01A23FBB].mkv" }), true);
+  assert.equal(service.isExtraArtifact({ remotePath: "Show/Season 1/PV/Show - PV1.mkv" }), true);
+  assert.equal(service.isExtraArtifact({ remotePath: "Hunter x Hunter (2011)/Season 1/[sam] Hunter x Hunter (2011) - 001v2 [BD 1080p FLAC] [5AE61C15].mkv" }), false);
+  assert.equal(service.isExtraArtifact({ remotePath: "Show/S03E05.mp4" }), false);
+  assert.equal(service.isExtraArtifact({ remotePath: "Extras/Season 1/Extras - 01.mkv" }), false);
+  assert.equal(service.isExtraArtifact({}), false);
+});
+
+test("never selects batch extras as manifest episodes", () => {
+  const artifacts = service.selectArtifacts([
+    { remotePath: "Hunter x Hunter (2011)/Season 1/Extras/[sam] Hunter x Hunter (2011) - NCED 01v2 [BD 1080p FLAC] [ED142E86].mkv", url: "https://example.test/nced.mkv" },
+    { remotePath: "Hunter x Hunter (2011)/Season 1/[sam] Hunter x Hunter (2011) - 001v2 [BD 1080p FLAC] [5AE61C15].mkv", url: "https://example.test/1.mkv" },
+  ], { categoryName: "Season 1", seasonNumber: 1 });
+  assert.equal(artifacts.length, 1);
+  assert.equal(artifacts[0].episode, 1);
+});
+
+test("scopes episode filtering to linkable episodes without requiring stream urls", () => {
+  const maintenance = { categoryName: "Season 1", seasonNumber: 1, targetEpisodes: [1, 2] };
+  const artifacts = service.filterEpisodeArtifacts([
+    { remotePath: "Hunter x Hunter (2011)/Season 1/Extras/[sam] Hunter x Hunter (2011) - NCED 01v2 [BD 1080p FLAC] [ED142E86].mkv", audioStreamCount: 1 },
+    { remotePath: "Hunter x Hunter (2011)/Season 1/[sam] Hunter x Hunter (2011) - 001v2 [BD 1080p FLAC] [5AE61C15].mkv", audioStreamCount: 2 },
+    { remotePath: "Hunter x Hunter (2011)/Season 1/[sam] Hunter x Hunter (2011) - 002v2 [BD 1080p FLAC] [9AA11C77].mkv", audioStreamCount: 2 },
+    { remotePath: "Hunter x Hunter (2011)/Season 1/[sam] Hunter x Hunter (2011) - 003v2 [BD 1080p FLAC] [7BC22D88].mkv", audioStreamCount: 2 },
+  ], maintenance);
+  assert.deepEqual(artifacts.map((artifact) => artifact.audioStreamCount), [2, 2, 2]);
+  assert.ok(artifacts.every((artifact) => !/NCED/.test(artifact.remotePath)));
+  const parsed = service.filterEpisodeArtifacts([
+    { remotePath: "Show/S01E01.mp4" },
+    { remotePath: "Show/S01E03.mp4" },
+  ], maintenance);
+  assert.deepEqual(parsed.map((artifact) => artifact.remotePath), ["Show/S01E01.mp4"]);
+});
+
+test("resets the stall baseline when the download moves to the next file", () => {
+  const job = { events: [] };
+  service.recordEvent(job, { event: "progress", phase: "disk_download", remotePath: "Show/file-a.mkv", transferredBytes: 2100000000, totalBytes: 2100000000 });
+  assert.equal(job.lastTransferBytes, 2100000000);
+  job.lastTransferAt = 1;
+  job.lastTransferFileAt = 1;
+  service.recordEvent(job, { event: "progress", phase: "disk_download", remotePath: "Show/file-b.mkv", transferredBytes: 33554432, totalBytes: 2150000000 });
+  assert.equal(job.lastTransferBytes, 33554432);
+  assert.ok(job.lastTransferAt > 1);
+  assert.ok(job.lastTransferFileAt > 1);
+});
+
+test("flags a download that crawls for the full window with a large remainder", () => {
+  assert.equal(service.downloadCrawlExceeded({ elapsedMs: 60 * 60_000, transferredBytes: 300 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 * 1024 }), true);
+  assert.equal(service.downloadCrawlExceeded({ elapsedMs: 60 * 60_000, transferredBytes: 4 * 1024 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 * 1024 }), false);
+  assert.equal(service.downloadCrawlExceeded({ elapsedMs: 10 * 60_000, transferredBytes: 5 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 * 1024 }), false);
+  assert.equal(service.downloadCrawlExceeded({ elapsedMs: 60 * 60_000, transferredBytes: 20 * 1024 * 1024 * 1024 - 100 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 * 1024 }), false);
+  assert.equal(service.downloadCrawlExceeded({}), false);
+});
+
+test("keeps the stall baseline within one file so frozen bytes still trip the watchdog", () => {
+  const job = { events: [] };
+  service.recordEvent(job, { event: "progress", phase: "disk_download", remotePath: "Show/file-a.mkv", transferredBytes: 100, totalBytes: 2100000000 });
+  const firstAt = job.lastTransferAt;
+  assert.ok(firstAt > 0);
+  service.recordEvent(job, { event: "progress", phase: "disk_download", remotePath: "Show/file-a.mkv", transferredBytes: 100, totalBytes: 2100000000 });
+  assert.equal(job.lastTransferAt, firstAt);
+  assert.equal(job.lastTransferBytes, 100);
+});
+
+test("parses a td ls --link stdout line into a stream url", () => {
+  assert.equal(service.parseTdLinkOutput("http://127.0.0.1:16169/dl/abc123/raw\n"), "http://127.0.0.1:16169/dl/abc123/raw");
+  assert.equal(service.parseTdLinkOutput("warning: slow\nhttps://toodrive.xpbliss.fyi/dl/xyz/raw\n"), "https://toodrive.xpbliss.fyi/dl/xyz/raw");
+  assert.equal(service.parseTdLinkOutput("Session expired or invalid. Run: td login\n"), "");
+  assert.equal(service.parseTdLinkOutput(""), "");
+});
+
+test("resolves missing artifact links with retries and a single relogin", async () => {
+  const artifacts = [
+    { remotePath: "Show/Season 1/a.mkv" },
+    { remotePath: "Show/Season 1/b.mkv", url: "https://example.test/keep" },
+    { localPath: "c.mkv" },
+  ];
+  let calls = 0;
+  let relogins = 0;
+  await service.resolveArtifactLinks(artifacts, {
+    attempts: 4,
+    sleepMs: async () => {},
+    relogin: async () => { relogins += 1; },
+    listLink: async (remotePath) => {
+      calls += 1;
+      assert.equal(remotePath, "Show/Season 1/a.mkv");
+      if (calls === 1) return { url: "", expired: true };
+      if (calls === 2) return { url: "", expired: false };
+      return { url: "http://127.0.0.1:16169/dl/a/raw", expired: false };
+    },
+  });
+  assert.equal(artifacts[0].url, "http://127.0.0.1:16169/dl/a/raw");
+  assert.equal(artifacts[1].url, "https://example.test/keep");
+  assert.equal(artifacts[2].url, undefined);
+  assert.equal(calls, 3);
+  assert.equal(relogins, 1);
+});
+
+test("gives up link resolution after the configured attempts", async () => {
+  const artifacts = [{ remotePath: "Show/Season 1/a.mkv" }];
+  let calls = 0;
+  await service.resolveArtifactLinks(artifacts, {
+    attempts: 2,
+    sleepMs: async () => {},
+    listLink: async () => { calls += 1; return { url: "", expired: false }; },
+  });
+  assert.equal(artifacts[0].url, undefined);
+  assert.equal(calls, 2);
+});
+
 test("probes a media file duration in whole seconds", async () => {
   const fixture = fileURLToPath(new URL("../Assets/TEMPMSG.mp4", import.meta.url));
   assert.equal(await service.probeMediaDurationSeconds(fixture), 15);
@@ -360,4 +560,85 @@ test("checks only seasonal categories when every season is selected", async () =
     ],
   }], { malCheck: false, allCategories: true, addNewSeasons: false });
   assert.deepEqual(planned.work.map((item) => item.category), ["Season 1"]);
+});
+
+test("tracks per-file upload failures and clears them on retry success", () => {
+  const job = {};
+  service.trackJobFileOutcome(job, { event: "error", code: "upload_failed", remotePath: "Show/Season 1/ep07.mkv", message: "failed to upload chunk 5/16" });
+  assert.equal(job.failedFiles.length, 1);
+  assert.equal(job.failedFiles[0].remotePath, "Show/Season 1/ep07.mkv");
+  service.trackJobFileOutcome(job, { event: "error", code: "upload_failed", remotePath: "Show/Season 1/ep07.mkv", message: "failed to upload chunk 5/16" });
+  assert.equal(job.failedFiles.length, 1);
+  service.trackJobFileOutcome(job, { event: "error", code: "session_expired", remotePath: "Show/Season 1/ep07.mkv" });
+  assert.equal(job.failedFiles.length, 1);
+  service.trackJobFileOutcome(job, { event: "progress", phase: "disk_upload", remotePath: "Show/Season 1/ep07.mkv" });
+  assert.equal(job.failedFiles.length, 1);
+  service.trackJobFileOutcome(job, { event: "file_result", outcome: "uploaded", remotePath: "Show/Season 1/ep07.mkv" });
+  assert.deepEqual(job.failedFiles, []);
+});
+
+test("fails a finished job when uploaded files were skipped", () => {
+  assert.equal(service.uploadFailuresError({}), null);
+  assert.equal(service.uploadFailuresError({ failedFiles: [] }), null);
+  assert.equal(service.uploadFailuresError({ failedFiles: [{ remotePath: "" }] }), null);
+  const single = service.uploadFailuresError({ failedFiles: [{ remotePath: "Show/Season 1/ep07.mkv" }] });
+  assert.ok(single instanceof Error);
+  assert.match(single.message, /1 file failed to upload/);
+  assert.match(single.message, /ep07\.mkv/);
+  const multiple = service.uploadFailuresError({ failedFiles: [{ remotePath: "a/ep07.mkv" }, { remotePath: "a/ep15.mkv" }] });
+  assert.match(multiple.message, /2 files failed to upload/);
+});
+
+test("detects season markers in release basenames", () => {
+  assert.equal(service.basenameSeasonMarker("DanDaDan/Season 2/[EMBER] Dandadan - 14.mkv"), null);
+  assert.equal(service.basenameSeasonMarker("Ghost Stories/Season 1/[Group] Ghost Stories - 02.mkv"), null);
+  assert.equal(service.basenameSeasonMarker("[Group] Show S02E03.mkv"), null);
+  assert.equal(service.basenameSeasonMarker("[Group] Show Season 2 - 04.mkv"), null);
+  assert.equal(service.basenameSeasonMarker("Strike the Blood/Season 1/[Anime Time] Strike the Blood II/[Anime Time] Strike the Blood II - 01.mkv"), 2);
+  assert.equal(service.basenameSeasonMarker("Strike the Blood/Season 1/[Anime Time] Strike the Blood III/[Anime Time] Strike the Blood III - 10.mkv"), 3);
+  assert.equal(service.basenameSeasonMarker("Rocky II - 4K.mkv"), null);
+  assert.equal(service.basenameSeasonMarker("Show II - 1080p.mkv"), null);
+  assert.equal(service.basenameSeasonMarker(""), null);
+});
+
+test("computes the absolute-to-relative episode offset", () => {
+  const arts = (eps) => eps.map((n) => ({ remotePath: `Show/Season 2/Show - ${n}.mkv` }));
+  assert.equal(service.absoluteEpisodeOffset(arts([13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]), 12);
+  assert.equal(service.absoluteEpisodeOffset(arts([1, 2, 3]), [1, 2, 3]), 0);
+  assert.equal(service.absoluteEpisodeOffset(arts([1, 2, 14]), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]), 0);
+  assert.equal(service.absoluteEpisodeOffset([], [1, 2, 3]), 0);
+  assert.equal(service.absoluteEpisodeOffset(arts([13, 14]), []), 0);
+});
+
+test("keeps absolute-numbered season batches against relative targets", () => {
+  const arts = [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24].map((n) => ({
+    remotePath: `DanDaDan/Season 2/[EMBER] Dandadan - ${n}.mkv`,
+    url: `https://example.test/${n}`,
+  }));
+  const maintenance = { categoryName: "Season 2", seasonNumber: 2, targetEpisodes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] };
+  assert.equal(service.filterEpisodeArtifacts(arts, maintenance).length, 12);
+  assert.deepEqual(service.selectArtifacts(arts, maintenance, []).map((artifact) => artifact.episode), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+});
+
+test("excludes wrong-season files from a multi-season batch", () => {
+  const maintenance = {
+    categoryName: "Season 1",
+    seasonNumber: 1,
+    targetEpisodes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+  };
+  const seasonOne = [2, 3, 4].map((n) => ({
+    remotePath: `Strike the Blood/Season 1/[Anime Time] Strike the Blood/[Anime Time] Strike the Blood - 0${n}.mkv`,
+    url: `https://example.test/s1e${n}`,
+  }));
+  const seasonTwo = [1, 2].map((n) => ({
+    remotePath: `Strike the Blood/Season 1/[Anime Time] Strike the Blood II/[Anime Time] Strike the Blood II - 0${n}.mkv`,
+    url: `https://example.test/s2e${n}`,
+  }));
+  const explicitTwo = [{
+    remotePath: "Strike the Blood/Season 1/[Group] Strike the Blood S02E03.mkv",
+    url: "https://example.test/s2e3",
+  }];
+  const kept = service.filterEpisodeArtifacts([...seasonOne, ...seasonTwo, ...explicitTwo], maintenance);
+  assert.deepEqual(kept.map((artifact) => artifact.url), [...seasonOne.map((artifact) => artifact.url), "https://example.test/s2e3"]);
+  assert.deepEqual(service.selectArtifacts([...seasonOne, ...seasonTwo], maintenance, []).map((artifact) => artifact.episode), [2, 3, 4]);
 });
