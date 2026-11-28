@@ -174,6 +174,7 @@ This directory contains all available media sources.
 - [Wise Man's Grandchild](https://randomsideprojects.github.io/Media-Manager/index.html?source=Sources%2FFiles%2FAnime%2FWise_Man_S_Grandchild.json)
 - [Wistoria: Wand and Sword](https://randomsideprojects.github.io/Media-Manager/index.html?source=Sources%2FFiles%2FAnime%2FWistoria_Wand_and_Sword.json)
 - [YATAGARASU: The Raven Does Not Choose Its Master](https://randomsideprojects.github.io/Media-Manager/index.html?source=Sources%2FFiles%2FAnime%2FYATAGARASU_The_Raven_Does_Not_Choose_Its_Master.json)
+- [YOHANE THE PARHELION -SUNSHINE in the MIRROR-](https://randomsideprojects.github.io/Media-Manager/index.html?source=Sources%2FFiles%2FAnime%2FYOHANE_THE_PARHELION_SUNSHINE_in_the_MIRROR.json)
 - [You And I Are Polar Opposites](https://randomsideprojects.github.io/Media-Manager/index.html?source=Sources%2FFiles%2FAnime%2FYou_And_I_Are_Polar_Opposites.json)
 - [You are Ms. Servent (Kimi-wa Meido sama)](https://randomsideprojects.github.io/Media-Manager/index.html?source=Sources%2FFiles%2FAnime%2FMeidoSama.json)
 - [You Can't Be In a Rom-Com with Your Childhood Friends!](https://randomsideprojects.github.io/Media-Manager/index.html?source=Sources%2FFiles%2FAnime%2FYou_Can_T_Be_In_A_Rom_Com_With_Your_Childhood_Friends.json)
