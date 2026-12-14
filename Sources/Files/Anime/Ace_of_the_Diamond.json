@@ -372,10 +372,137 @@
       "anilistId": 105749,
       "rootAnilistId": 18689,
       "mediaFormat": "TV"
+    },
+    {
+      "category": "Season 1",
+      "episodes": [
+        {
+          "title": "Episode 01",
+          "src": "https://toodrive.xpbliss.fyi/dl/hm2s29na8vpmcqlwa5y6liy0/raw",
+          "fileSizeBytes": 575777600,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 02",
+          "src": "https://toodrive.xpbliss.fyi/dl/oxdv9utsl1yufo5j5vs8rd2m/raw",
+          "fileSizeBytes": 568465043,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 03",
+          "src": "https://toodrive.xpbliss.fyi/dl/hwjucqmg3thjdk06li56hmsj/raw",
+          "fileSizeBytes": 616942815,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 04",
+          "src": "https://toodrive.xpbliss.fyi/dl/a8y2hae77we50decu5rxdxxc/raw",
+          "fileSizeBytes": 574586468,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 05",
+          "src": "https://toodrive.xpbliss.fyi/dl/vax5le1lhr9ov9kjeitm9lyr/raw",
+          "fileSizeBytes": 470153488,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 06",
+          "src": "https://toodrive.xpbliss.fyi/dl/ba8rp646j1ukfdaxc48wuara/raw",
+          "fileSizeBytes": 592067442,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 07",
+          "src": "https://toodrive.xpbliss.fyi/dl/zb0flsv90szfsfetvrlar8m6/raw",
+          "fileSizeBytes": 655294634,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 08",
+          "src": "https://toodrive.xpbliss.fyi/dl/dag51glxuu9z2ew80ptytmr4/raw",
+          "fileSizeBytes": 600264457,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 09",
+          "src": "https://toodrive.xpbliss.fyi/dl/zj7xxkbllz35om7sciamxtbd/raw",
+          "fileSizeBytes": 1454512734,
+          "durationSeconds": 1419,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 10",
+          "src": "https://toodrive.xpbliss.fyi/dl/o52k65kgzxmkbrxwi716yimn/raw",
+          "fileSizeBytes": 1454799763,
+          "durationSeconds": 2017,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 11",
+          "src": "https://toodrive.xpbliss.fyi/dl/q82efifdmn2i1asai6xg14qz/raw",
+          "fileSizeBytes": 1454438151,
+          "durationSeconds": 1419,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 12",
+          "src": "https://toodrive.xpbliss.fyi/dl/el32f8tw0vrvidzo39vqp95f/raw",
+          "fileSizeBytes": 1454666630,
+          "durationSeconds": 1419,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 13",
+          "src": "https://toodrive.xpbliss.fyi/dl/z0prcbcwdj8ubtvsdjh1i83n/raw",
+          "fileSizeBytes": 1455802816,
+          "durationSeconds": 1417,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 14",
+          "src": "https://toodrive.xpbliss.fyi/dl/pexep4wm3k5y94mtbxzuruuc/raw",
+          "fileSizeBytes": 584122885,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 15",
+          "src": "https://toodrive.xpbliss.fyi/dl/mblbbem2lzj4tqv2t56nx3ss/raw",
+          "fileSizeBytes": 564358708,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 16",
+          "src": "https://toodrive.xpbliss.fyi/dl/kn4u0za4vlsm5asera88yvqz/raw",
+          "fileSizeBytes": 641585709,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        },
+        {
+          "title": "Episode 17",
+          "src": "https://toodrive.xpbliss.fyi/dl/m02y5ji3nh7ox5u0ymcpfnn2/raw",
+          "fileSizeBytes": 647100998,
+          "durationSeconds": 1415,
+          "dualAudio": false
+        }
+      ],
+      "anilistId": 18689,
+      "rootAnilistId": 18689,
+      "mediaFormat": "TV"
     }
   ],
-  "LatestTime": "2026-09-25T21:00:45.369Z",
-  "totalFileSizeBytes": 77769494880,
+  "LatestTime": "2026-11-07T15:47:58.297Z",
+  "totalFileSizeBytes": 92134435221,
   "anilistId": 105749,
   "rootAnilistId": 18689,
   "mediaFormat": "TV",
@@ -383,6 +510,6 @@
     105749,
     18689
   ],
-  "totalDurationSeconds": 76095,
+  "totalDurationSeconds": 100766,
   "Image": "./Sources/Posters/Anime/Ace_of_the_Diamond.webp"
 }
